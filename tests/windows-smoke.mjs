@@ -2,6 +2,7 @@
 // No debugging switch or test-only paths are part of the installed program.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
@@ -24,17 +25,28 @@ mkdirSync(archive, { recursive: true });
 writeFileSync(join(archive, "Studio.vhdx"), Buffer.alloc(8 * 1024 * 1024));
 writeFileSync(join(docs, "Workshop.mp4"), Buffer.alloc(3 * 1024 * 1024));
 
-let browser;
-for (let i = 0; i < 60 && !browser; i++) {
+// Connect only to this app's new profile. Avoid a fixed port and the
+// HTTP discovery endpoint, which can be intercepted by runner proxies.
+const portFile = join(
+	process.env.WEBVIEW2_USER_DATA_FOLDER,
+	"EBWebView",
+	"DevToolsActivePort",
+);
+let endpoint;
+for (let i = 0; i < 60 && !endpoint; i++) {
 	try {
-		browser = await chromium.connectOverCDP("http://127.0.0.1:19328", {
-			timeout: 2000,
-		});
-	} catch {
-		await wait(500);
+		const [port, path] = (await readFile(portFile, "utf8"))
+			.trim()
+			.split(/\r?\n/);
+		if (/^\d+$/.test(port) && /^\/devtools\/browser\/[a-f0-9-]+$/i.test(path))
+			endpoint = "ws://127.0.0.1:" + port + path;
+	} catch (error) {
+		if (error.code !== "ENOENT") throw error;
 	}
+	if (!endpoint) await wait(500);
 }
-assert.ok(browser, "Test WebView2 process did not start");
+assert.ok(endpoint, "Test WebView2 profile did not publish its port");
+const browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
 try {
 	const ctx = browser.contexts()[0];
 	const page = ctx.pages()[0] ?? (await ctx.waitForEvent("page"));
@@ -85,6 +97,7 @@ try {
 	await expect(map).toHaveAttribute("data-flat", "true");
 	await page.mouse.click(x, y, { button: "middle" });
 	await expect(map).toHaveAttribute("data-flat", "true");
+	await map.focus();
 	await page.keyboard.press("Enter");
 	await expect(page.locator(".crumbs button").last()).toContainText("Archive");
 	await page.getByRole("button", { name: "Back", exact: true }).click();
@@ -109,8 +122,24 @@ try {
 	mkdirSync(batch);
 	for (let i = 0; i < 12000; i++)
 		writeFileSync(join(batch, "Frame-" + i + ".txt"), "a");
+	// Act on the first enabled Cancel button even on very fast filesystems.
+	await page.evaluate(() => {
+		const observer = new MutationObserver(() => {
+			const cancel = Array.from(document.querySelectorAll("button")).find(
+				(b) => b.textContent.trim() === "Cancel" && !b.disabled,
+			);
+			if (cancel) {
+				observer.disconnect();
+				cancel.click();
+			}
+		});
+		observer.observe(document.body, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+		});
+	});
 	await page.getByRole("button", { name: "Rescan" }).click();
-	await page.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(page.locator(".warning")).toContainText("Cancelled");
 	console.log(
 		"Installed Windows scan, selection, orbit, Flat, history, fallback, rescan and cancellation passed",
