@@ -162,7 +162,45 @@ pub struct Snapshot {
     cache: Mutex<Option<query::Cache>>,
 }
 
+/// A small, process-local record of a selected path across two scans.
+/// It never authorizes a file operation and never leaves Rust.
+pub struct Bookmark(Vec<(Box<OsStr>, Identity)>);
+
 impl Snapshot {
+    pub fn bookmark(&self, id: u32) -> Option<Bookmark> {
+        self.nodes.get(id as usize)?;
+        self.chain(id)
+            .into_iter()
+            .map(|n| {
+                let node = self.node(n);
+                Some((node.name.clone(), node.identity?))
+            })
+            .collect::<Option<_>>()
+            .map(Bookmark)
+    }
+    pub fn restore(&self, saved: &Bookmark) -> Option<u32> {
+        let mut current = 0;
+        for (depth, (name, identity)) in saved.0.iter().enumerate() {
+            let corresponds = |i| {
+                let node = self.node(i);
+                &node.name == name && node.identity == Some(*identity)
+            };
+            if depth == 0 {
+                if !corresponds(0) {
+                    return None;
+                }
+            } else {
+                current = self
+                    .node(current)
+                    .children
+                    .iter()
+                    .copied()
+                    .find(|&i| corresponds(i))?;
+            }
+        }
+        Some(current)
+    }
+
     fn node(&self, id: u32) -> &Node {
         &self.nodes[id as usize]
     }

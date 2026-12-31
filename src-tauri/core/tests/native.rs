@@ -223,3 +223,21 @@ fn file_data_read_denied_during_scan() {
     assert_eq!(v.scope.skipped, "0");
     assert_eq!(v.rows[0].logical.as_deref(), Some("13"));
 }
+
+#[test]
+fn rescan_preserves_the_named_identity_but_rejects_replacement() {
+    let dir = tempdir().unwrap();
+    let report = dir.path().join("report.txt");
+    fs::write(&report, b"keep").unwrap();
+    let cancel = AtomicBool::new(false);
+    let read = || scan(dir.path(), &cancel, |_| {}).unwrap();
+    let first = read();
+    let saved = first.bookmark(1).unwrap();
+    assert!(first.bookmark(1 << 31).is_none());
+    fs::write(dir.path().join("a.dat"), b"also here").unwrap();
+    let next = read();
+    assert_eq!(next.path(next.restore(&saved).unwrap()).unwrap(), report);
+    fs::rename(&report, dir.path().join("old.txt")).unwrap();
+    fs::write(&report, b"changed").unwrap();
+    assert!(read().restore(&saved).is_none());
+}

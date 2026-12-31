@@ -63,11 +63,12 @@ interface Props {
 	serial: number;
 	drive?: Volume;
 	home: () => void;
-	rescan: () => void;
+	initial?: Place;
+	rescan: (place?: Place) => void;
 	windows: boolean;
 	notify: (s: string) => void;
 }
-interface Place {
+export interface Place {
 	q: Query;
 	camera: Camera;
 	group?: number;
@@ -88,7 +89,7 @@ function fileIcon(n: Item) {
 }
 export function Explorer(props: Props) {
 	const { serial, notify } = props;
-	const [place, setPlace] = useState(start);
+	const [place, setPlace] = useState(props.initial ?? start);
 	const { q, camera } = place;
 	const [history, setHistory] = useState<{ past: Place[]; future: Place[] }>({
 		past: [],
@@ -100,12 +101,15 @@ export function Explorer(props: Props) {
 		[advanced, expand] = useState(false);
 	const [error, setError] = useState("");
 	const [preview, showPreview] = useState<Item>();
-	const [text, setText] = useState("");
+	const [text, setText] = useState(q.search);
 	const [theme, setTheme] = useState(
 		document.documentElement.dataset.theme ?? "system",
 	);
-	const autoScroll = useRef(false);
+	const autoScroll = useRef(!!props.initial?.q.selected);
 	const rows = useRef<HTMLDivElement>(null);
+	// Only one native query may run at a time. A newer request supersedes
+	// queued input before any stale work reaches the index.
+	const activeQuery = useRef(Promise.resolve());
 	const scopes = useRef<HTMLElement>(null);
 	const search = useRef<HTMLInputElement>(null);
 	const { parcels: original, items } = useMemo(
@@ -148,25 +152,28 @@ export function Explorer(props: Props) {
 	useEffect(() => {
 		let stale = false;
 		setError("");
-		invoke<View>("query", { serial, request: q }).then(
-			(next) => {
-				if (stale) return;
-				if (autoScroll.current && next.rank !== null) {
-					const rank = Number(next.rank);
-					if (rank < q.offset || rank >= q.offset + q.limit) {
-						setPlace((prev) => ({
-							...prev,
-							q: { ...prev.q, offset: Math.floor(rank / q.limit) * q.limit },
-						}));
-						return;
+		activeQuery.current = activeQuery.current.then(async () => {
+			if (stale) return;
+			await invoke<View>("query", { serial, request: q }).then(
+				(next) => {
+					if (stale) return;
+					if (autoScroll.current && next.rank !== null) {
+						const rank = Number(next.rank);
+						if (rank < q.offset || rank >= q.offset + q.limit) {
+							setPlace((prev) => ({
+								...prev,
+								q: { ...prev.q, offset: Math.floor(rank / q.limit) * q.limit },
+							}));
+							return;
+						}
 					}
-				}
-				setView(next);
-			},
-			(err) => {
-				if (!stale) setError(String(err));
-			},
-		);
+					setView(next);
+				},
+				(err) => {
+					if (!stale) setError(String(err));
+				},
+			);
+		});
 		return () => {
 			stale = true;
 		};
@@ -302,7 +309,7 @@ export function Explorer(props: Props) {
 			}
 			if (e.ctrlKey && k === "r") {
 				e.preventDefault();
-				props.rescan();
+				props.rescan(place);
 				return;
 			}
 			if (e.ctrlKey && k === "o") {
@@ -444,7 +451,7 @@ export function Explorer(props: Props) {
 						type="button"
 						title="Rescan"
 						aria-label="Rescan"
-						onClick={props.rescan}
+						onClick={() => props.rescan(place)}
 					>
 						<RefreshCw />
 						<span>Rescan</span>
@@ -517,7 +524,7 @@ export function Explorer(props: Props) {
 						<button type="button" onClick={clear}>
 							Reset filters
 						</button>
-						<button type="button" onClick={props.rescan}>
+						<button type="button" onClick={() => props.rescan()}>
 							Rescan
 						</button>
 					</div>

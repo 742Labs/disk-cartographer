@@ -2,7 +2,7 @@
 
 mod dialog;
 
-use disk_core::{Metric, Progress, Query, Snapshot, View};
+use disk_core::{Bookmark, Metric, Progress, Query, Snapshot, View};
 use disk_native::{Action, Volume};
 use std::{
     path::PathBuf,
@@ -22,6 +22,7 @@ struct Session {
     serial: u32,
     root: Option<PathBuf>,
     snapshot: Option<Arc<Snapshot>>,
+    restore: Option<(Bookmark, Option<Bookmark>)>,
     drives: Vec<Volume>,
     cancel: Arc<AtomicBool>,
     running: bool,
@@ -76,7 +77,12 @@ async fn choices(app: tauri::AppHandle, state: App<'_>) -> Answer<Choices> {
 }
 
 #[tauri::command]
-fn begin(window: WebviewWindow, state: App<'_>, source: String) -> Answer<Option<u32>> {
+fn begin(
+    window: WebviewWindow,
+    state: App<'_>,
+    source: String,
+    previous: Option<(u32, u32, Option<u32>)>,
+) -> Answer<Option<u32>> {
     // The renderer supplies a choice, never a native path.
     let path = match source.as_str() {
         "folder" => match dialog::pick(&window) {
@@ -94,7 +100,18 @@ fn begin(window: WebviewWindow, state: App<'_>, source: String) -> Answer<Option
             .map(|d| d.path.clone()),
     }
     .ok_or("That location is unavailable. Refresh your drives.")?;
-    state.lock().unwrap().reserve(path).map(Some)
+    let mut s = state.lock().unwrap();
+    let saved = if let ("rescan", Some((generation, scope, selected))) = (source.as_str(), previous)
+    {
+        let old = s.current(generation)?;
+        old.bookmark(scope)
+            .map(|folder| (folder, selected.and_then(|id| old.bookmark(id))))
+    } else {
+        None
+    };
+    let serial = s.reserve(path)?;
+    s.restore = saved;
+    Ok(Some(serial))
 }
 
 async fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Answer<T> {
@@ -104,20 +121,30 @@ async fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
 }
 
 #[tauri::command]
-async fn scan(state: App<'_>, serial: u32, progress: Channel<Progress>) -> Answer<()> {
-    let (root, cancel) = {
+async fn scan(
+    state: App<'_>,
+    serial: u32,
+    progress: Channel<Progress>,
+) -> Answer<Option<(u32, Option<u32>)>> {
+    let (root, cancel, saved) = {
         let mut s = state.lock().unwrap();
         if s.serial != serial || s.running || s.acting || s.snapshot.is_some() {
             return Err(STALE.into());
         }
         let root = s.root.clone().ok_or(STALE)?;
         s.running = true;
-        (root, s.cancel.clone())
+        (root, s.cancel.clone(), s.restore.take())
     };
     let result = background(move || {
-        disk_core::scan(&root, &cancel, |p| {
+        let snapshot = disk_core::scan(&root, &cancel, |p| {
             let _ = progress.send(p);
-        })
+        })?;
+        let resume = saved.and_then(|(folder, selection)| {
+            let scope = snapshot.restore(&folder)?;
+            let selected = selection.and_then(|item| snapshot.restore(&item));
+            Some((scope, selected))
+        });
+        Ok::<_, String>((snapshot, resume))
     })
     .await;
     let mut s = state.lock().unwrap();
@@ -125,8 +152,9 @@ async fn scan(state: App<'_>, serial: u32, progress: Channel<Progress>) -> Answe
     if serial != s.serial {
         return Err(STALE.into());
     }
-    s.snapshot = Some(Arc::new(result??));
-    Ok(())
+    let (snapshot, resume) = result??;
+    s.snapshot = Some(Arc::new(snapshot));
+    Ok(resume)
 }
 
 #[tauri::command]

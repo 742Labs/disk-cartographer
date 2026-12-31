@@ -19,7 +19,7 @@ import {
 	format,
 	exact,
 } from "./model";
-import { Explorer } from "./Explorer";
+import { Explorer, type Place } from "./Explorer";
 import mark from "../src-tauri/icons/mark.svg";
 import "./style.css";
 
@@ -40,6 +40,7 @@ function App() {
 		[notice, setNotice] = useState("");
 	const [drive, setDrive] = useState<Volume>();
 	const latest = useRef(0);
+	const [initial, setInitial] = useState<Place>();
 	function refresh() {
 		setBusy(true);
 		setError("");
@@ -55,11 +56,16 @@ function App() {
 			return () => clearTimeout(id);
 		}
 	}, [notice]);
-	async function start(source: string) {
+	async function start(source: string, restore?: Place) {
 		setError("");
 		setBusy(true);
 		try {
-			const next = await invoke<number | null>("begin", { source });
+			const next = await invoke<number | null>("begin", {
+				source,
+				previous: restore
+					? [serial, restore.q.scope, restore.q.selected]
+					: null,
+			});
 			if (!next) return;
 			latest.current = next;
 			if (source !== "rescan")
@@ -80,8 +86,26 @@ function App() {
 			channel.onmessage = (p) => {
 				if (latest.current === next) setProgress(p);
 			};
-			await invoke("scan", { serial: next, progress: channel });
-			if (latest.current === next) setReady(true);
+			const resume = await invoke<[number, number | null] | null>("scan", {
+				serial: next,
+				progress: channel,
+			});
+			if (latest.current === next) {
+				setInitial(
+					resume && restore
+						? {
+								camera: restore.camera,
+								q: {
+									...restore.q,
+									offset: 0,
+									scope: resume[0],
+									selected: resume[1],
+								},
+							}
+						: undefined,
+				);
+				setReady(true);
+			}
 		} catch (e) {
 			setError(String(e));
 		} finally {
@@ -118,7 +142,8 @@ function App() {
 					{...{ title, serial, home, drive }}
 					windows={choices?.windows ?? false}
 					notify={setNotice}
-					rescan={() => start("rescan")}
+					initial={initial}
+					rescan={(place) => start("rescan", place)}
 				/>
 			) : (
 				<>
