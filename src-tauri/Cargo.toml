@@ -1,0 +1,30 @@
+[package]
+name = "disk-cartographer"
+version = "0.1.0"
+authors = ["742 Labs"]
+edition = "2021"
+publish = false
+description = "Explore what takes up space on your drives with an interactive 3D map of files and folders."
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+arboard = { version = "3", default-features = false }
+serde = { version = "1", features = ["derive"] }
+disk-core = {path = "core"}
+disk-native = {path = "native"}
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.18", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
