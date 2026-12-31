@@ -49,16 +49,19 @@ assert.ok(endpoint, "Test WebView2 profile did not publish its port");
 const browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
 try {
 	const ctx = browser.contexts()[0];
+	ctx.setDefaultTimeout(15000);
 	const page = ctx.pages()[0] ?? (await ctx.waitForEvent("page"));
 	await page.waitForURL("http://tauri.localhost/**");
 	page.setDefaultTimeout(12000);
 	await page.getByRole("button", { name: "Documents", exact: true }).click();
 	const search = page.getByLabel("Search names and paths");
 	await search.fill(basename(owned) + "/Documents");
+	// Old rows can have "Documents" as a subtitle while search debounces.
 	const fixture = page
-		.locator("#rank button")
-		.filter({ has: page.getByText("Documents", { exact: true }) });
+		.locator("#rank button strong")
+		.filter({ hasText: /^Documents$/ });
 	await fixture.dblclick();
+	await expect(page.locator(".crumbs button")).toHaveCount(3);
 	await expect(page.locator(".crumbs button").last()).toHaveText("Documents");
 	const map = page.locator("#map"),
 		chosen = page.locator("#inspect > h2");

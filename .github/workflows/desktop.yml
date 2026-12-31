@@ -129,21 +129,19 @@ jobs:
           $root = Join-Path $env:LOCALAPPDATA 'Disk Cartographer'
           $exe = Join-Path $root 'disk-cartographer.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw 'Install not found' }
-          $env:DC_DOCUMENTS = [Environment]::GetFolderPath('MyDocuments')
-          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=0 --enable-unsafe-swiftshader --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows'
-          [Environment]::OSVersion.VersionString
-          $app = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
-          node tests/windows-smoke.mjs
-          $result = $LASTEXITCODE
-          if (!$app.HasExited) {
-            $app.CloseMainWindow()
-            if (!$app.WaitForExit(10000)) { throw 'Could not close app' }
+          try {
+            # WebView2 150+ ignores test environment overrides for elevated hosts.
+            # Drop the hosted runner's privileges for the app and its test driver.
+            # https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645
+            choco install gsudo -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install standard-user test launcher' }
+            gsudo --integrity Medium --direct pwsh -NoLogo -NoProfile -NonInteractive -File tests/windows-desktop.ps1
+            if ($LASTEXITCODE -ne 0) { throw 'Installed WebView2 checks failed' }
+          } finally {
+            $remove = Start-Process -FilePath (Join-Path $root 'uninstall.exe') -ArgumentList '/S' -PassThru -Wait -WindowStyle Hidden
+            Start-Sleep -Seconds 4
+            if ($remove.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe)) { throw 'Uninstall failed' }
           }
-          $remove = Start-Process -FilePath (Join-Path $root 'uninstall.exe') -ArgumentList '/S' -PassThru -Wait -WindowStyle Hidden
-          Start-Sleep -Seconds 4
-          if ($remove.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe)) { throw 'Uninstall failed' }
-          if ($result -ne 0) { throw 'Installed WebView2 checks failed' }
       - name: Disposable recycle integration
         if: always() && github.event_name == 'push'
         env:

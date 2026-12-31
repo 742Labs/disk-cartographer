@@ -181,6 +181,33 @@ dd if=/dev/zero of="$sample/Recordings/Interview.mp4" bs=1M count=10 status=none
 input ctrl+r
 check_map rescan 'interview'
 save rescan
+# Make the scan long enough to cancel. These empty files exist only under
+# the private home and are removed with this test's temporary directory.
+python3 - "$sample" <<'PY'
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1]) / "Frames"
+for group in range(128):
+    directory = root / str(group)
+    directory.mkdir(parents=True)
+    for index in range(1024):
+        (directory / f"{index}.txt").touch()
+PY
+# The progress screen has only one focusable control, Cancel.
+xdotool key --clearmodifiers ctrl+r sleep .08 key Tab key Return
+cancelled=false
+for _ in {1..6}; do
+  capture cancelled
+  if convert "$sandbox/cancelled.png" -crop 900x110+0+58 +repage \
+      -resize 250% -colorspace Gray -negate -contrast-stretch 1%x2% png:- |
+      tesseract stdin stdout --psm 11 2>/dev/null | grep -Ei 'cancelled|partial' >/dev/null; then
+    cancelled=true
+    break
+  fi
+done
+$cancelled || fail 'cancelling a live scan'
+save cancelled
 input alt+F4
 for _ in {1..30}; do
   if ! kill -0 "$pid" 2>/dev/null; then
