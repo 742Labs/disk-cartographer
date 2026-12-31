@@ -101,16 +101,28 @@ export function Explorer(props: Props) {
 	const [error, setError] = useState("");
 	const [preview, showPreview] = useState<Item>();
 	const [text, setText] = useState("");
-	const [theme, setTheme] = useState("system");
+	const [theme, setTheme] = useState(
+		document.documentElement.dataset.theme ?? "system",
+	);
 	const autoScroll = useRef(false);
 	const rows = useRef<HTMLDivElement>(null);
 	const scopes = useRef<HTMLElement>(null);
 	const search = useRef<HTMLInputElement>(null);
-	const { parcels, items } = useMemo(
+	const { parcels: original, items } = useMemo(
 		() => layout(view?.map ?? [], view?.scope.bytes ?? "0"),
 		[view],
 	);
 	const group = place.group === undefined ? undefined : items.get(place.group);
+	const parcels = useMemo(
+		() =>
+			group
+				? original.map((parcel) => ({
+						...parcel,
+						active: parcel.id === group.id,
+					}))
+				: original,
+		[group, original],
+	);
 	const selected = group ?? view?.selected;
 	const scope = view?.scope;
 	const filtered = matches(q);
@@ -221,7 +233,15 @@ export function Explorer(props: Props) {
 			if (n) select(n);
 			return;
 		}
-		const keep = n && n.kind === "file" ? n.id : null;
+		const highlighted = view.selected;
+		const below =
+			n &&
+			highlighted &&
+			n.path !== highlighted.path &&
+			(highlighted.path.startsWith(n.path + "/") ||
+				highlighted.path.startsWith(n.path + "\\"));
+		const keep =
+			n?.kind === "file" ? n.id : below && !cluster ? highlighted.id : null;
 		const offset = Number(cluster?.groupOffset ?? 0);
 		setHistory({ past: [...history.past.slice(-99), place], future: [] });
 		jump({
@@ -558,7 +578,7 @@ export function Explorer(props: Props) {
 										{q.metric === "allocated" ? "on disk" : "logical"}
 									</span>
 									<i />
-									{count(scope.count)} files
+									{count(scope.count)} {scope.count === "1" ? "file" : "files"}
 									<i />
 									{partial ? (
 										<button
@@ -767,9 +787,13 @@ export function Explorer(props: Props) {
 								<span>
 									{count(view.total)}{" "}
 									{q.tab === "files"
-										? "files"
+										? view.total === "1"
+											? "file"
+											: "files"
 										: q.tab === "folders"
-											? "folders"
+											? view.total === "1"
+												? "folder"
+												: "folders"
 											: "items"}
 								</span>
 							</div>
@@ -779,7 +803,7 @@ export function Explorer(props: Props) {
 									const sub =
 										n.reason ||
 										(n.kind === "folder" && q.tab !== "search"
-											? count(n.count) + " files"
+											? count(n.count) + (n.count === "1" ? " file" : " files")
 											: n.relative
 													.slice(0, -n.name.length)
 													.replace(/[\\/]$/, "")

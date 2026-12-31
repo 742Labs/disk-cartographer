@@ -241,8 +241,23 @@ async fn file_action(
     result
 }
 
+fn local_page(url: &tauri::Url) -> bool {
+    matches!(
+        (url.scheme(), url.host_str(), url.port()),
+        ("tauri", Some("localhost"), None) | ("http" | "https", Some("tauri.localhost"), None)
+    ) || (cfg!(debug_assertions)
+        && url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && url.port() == Some(1420))
+}
+
 fn main() {
     tauri::Builder::default()
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("local-navigation")
+                .on_navigation(|_, url| local_page(url))
+                .build(),
+        )
         .manage(Shared::default())
         .invoke_handler(tauri::generate_handler![
             choices,
@@ -261,6 +276,19 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_local_pages_can_navigate() {
+        for address in ["tauri://localhost/", "http://tauri.localhost/"] {
+            assert!(local_page(&address.parse().unwrap()));
+        }
+        for address in [
+            "https://example.org/",
+            "http://tauri.localhost.example.org",
+            "file:///some/file",
+        ] {
+            assert!(!local_page(&address.parse().unwrap()));
+        }
+    }
     #[test]
     fn active_operations_pin_the_generation() {
         let mut s = Session::default();

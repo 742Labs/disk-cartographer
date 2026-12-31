@@ -108,6 +108,10 @@ fn main() {
     let mut q = Query::default();
     let view = snapshot.query(&q).unwrap();
     assert_eq!(view.total, entries.to_string());
+    if std::env::args().nth(3).as_deref() == Some("--snapshot") {
+        serde_json::to_writer(std::io::stdout().lock(), &view).unwrap();
+        return;
+    }
     let ready = start.elapsed();
     let mut timings = vec![];
     for (i, row) in view.rows.iter().enumerate().take(40) {

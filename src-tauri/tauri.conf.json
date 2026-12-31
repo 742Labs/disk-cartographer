@@ -51,6 +51,9 @@
       "nsis": {
         "installMode": "currentUser"
       }
+    },
+    "resources": {
+      "../notices/THIRD-PARTY.txt": "THIRD-PARTY.txt"
     }
   }
 }

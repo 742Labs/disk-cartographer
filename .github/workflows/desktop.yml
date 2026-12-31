@@ -27,10 +27,10 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           package-manager-cache: false
@@ -47,7 +47,8 @@ jobs:
           npm install -g pnpm@11.25.0
           pnpm install --frozen-lockfile
           pnpm exec playwright install chromium --only-shell
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v5
+        id: restore
         with:
           path: |
             ~/.cargo/registry
@@ -57,8 +58,8 @@ jobs:
         run: |
           for crate in src-tauri/core src-tauri/native src-tauri; do
             cargo fmt --manifest-path "$crate/Cargo.toml" --check
-            cargo clippy --release --manifest-path "$crate/Cargo.toml" --all-targets -- -D warnings
-            cargo test --release --manifest-path "$crate/Cargo.toml"
+            cargo clippy --locked --release --manifest-path "$crate/Cargo.toml" --all-targets -- -D warnings
+            cargo test --locked --release --manifest-path "$crate/Cargo.toml"
           done
       - name: Frontend checks and fixture interactions
         run: |
@@ -70,16 +71,24 @@ jobs:
         run: |
           pnpm tauri build --bundles ${{ matrix.package }}
           mkdir -p packages
-          cp src-tauri/target/release/bundle/${{ matrix.package }}/*.{deb,exe} packages/ 2>/dev/null || test -n "$(ls -A packages)"
+          find src-tauri/target/release/bundle/${{ matrix.package }} -type f \( -name "*.deb" -o -name "*.exe" \) -exec cp {} packages/ \;
           cd packages
           sha256sum * > SHA256SUMS
           sha256sum -c SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: disk-cartographer-${{ matrix.os }}-x64
           path: packages/
           retention-days: 30
           if-no-files-found: error
+      - name: Retain dependencies for clean follow-up runs
+        if: steps.restore.outputs.cache-hit != 'true' && github.event_name == 'push'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: ${{ steps.restore.outputs.cache-primary-key }}
       - name: Install and exercise the Linux package
         if: runner.os == 'Linux'
         run: |
@@ -96,11 +105,16 @@ jobs:
           $root = Join-Path $env:LOCALAPPDATA 'Disk Cartographer'
           $exe = Join-Path $root 'disk-cartographer.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw 'Install not found' }
+          $env:DC_DOCUMENTS = [Environment]::GetFolderPath('MyDocuments')
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=19328 --enable-unsafe-swiftshader'
           $app = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
-          Start-Sleep -Seconds 8
-          if ($app.HasExited) { throw 'Launch failed' }
-          $app.CloseMainWindow()
-          if (!$app.WaitForExit(10000)) { throw 'Could not close app' }
+          node tests/windows-smoke.mjs
+          $result = $LASTEXITCODE
+          if (!$app.HasExited) {
+            $app.CloseMainWindow()
+            if (!$app.WaitForExit(10000)) { throw 'Could not close app' }
+          }
+          if ($result -ne 0) { throw 'Installed WebView2 checks failed' }
           $remove = Start-Process -FilePath (Join-Path $root 'uninstall.exe') -ArgumentList '/S' -PassThru -Wait -WindowStyle Hidden
           Start-Sleep -Seconds 4
           if ($remove.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe)) { throw 'Uninstall failed' }
@@ -108,8 +122,8 @@ jobs:
         if: always() && github.event_name == 'push'
         env:
           DISK_CARTOGRAPHER_ISOLATED_TRASH: '1'
-        run: cargo test --release --manifest-path src-tauri/native/Cargo.toml --lib tests::isolated_recycle -- --ignored --exact --nocapture
-      - uses: actions/upload-artifact@v4
+        run: cargo test --locked --release --manifest-path src-tauri/native/Cargo.toml --lib tests::isolated_recycle -- --ignored --exact --nocapture
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: test-evidence-${{ matrix.os }}

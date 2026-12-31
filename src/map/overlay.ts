@@ -151,19 +151,27 @@ export function labels(ctx: Ctx, parcels: readonly Parcel[], v: Projection) {
 			) - 12;
 		if (maxWidth(16) < 28) continue;
 		const large = p.w * p.h > 200000 && maxWidth(50) >= 110;
-		const fs = large
+		const preferred = large
 			? Math.min(28, v.width * 0.03, Math.max(13, maxWidth(50) / 9))
 			: Math.max(10, Math.min(16, v.width * 0.0165));
-		const subSize = Math.max(10, Math.min(17, fs * 0.77));
 		const sub = p.group ? `${p.group} · ${p.size}` : `${p.size} · ${p.share}`;
+		// Offer one compact text size before dropping the title on a
+		// foreshortened parcel. Keep the group plate inside its own roof.
+		const measure = (fs: number) => {
+			const subSize = Math.max(10, Math.min(17, fs * 0.77));
+			const available = maxWidth(fs * 2.72) - (p.group ? 18 : 0);
+			ctx.font = font(subSize, 530);
+			const subWidth = ctx.measureText(sub).width;
+			ctx.font = font(fs);
+			const full =
+				subWidth <= available &&
+				(large || ctx.measureText(p.name).width <= available);
+			return { fs, subSize, available, subWidth, full };
+		};
+		const normal = measure(preferred);
+		const { fs, subSize, available, subWidth, full } =
+			normal.full || preferred <= 13 ? normal : measure(13);
 		let h = fs * 2.72;
-		const available = maxWidth(h) - (p.group ? 18 : 0);
-		ctx.font = font(subSize, 530);
-		const subWidth = ctx.measureText(sub).width;
-		ctx.font = font(fs);
-		const full =
-			subWidth <= available &&
-			(large || ctx.measureText(p.name).width <= available);
 		if (!full) {
 			h = 17;
 			ctx.font = font(11.5);
@@ -173,9 +181,9 @@ export function labels(ctx: Ctx, parcels: readonly Parcel[], v: Projection) {
 			: p.group
 				? p.name
 				: p.size;
-		const w =
-			Math.max(full ? subWidth : 0, ctx.measureText(title).width) +
-			(p.group && full ? 18 : 0);
+		let w = Math.max(full ? subWidth : 0, ctx.measureText(title).width);
+		if (p.group && full)
+			w = Math.min(available, Math.max(w, sub.length * subSize * 0.54)) + 18;
 		if (w > maxWidth(h) || y < h / 2 || y + h / 2 > v.height) continue;
 		if (
 			used.some(

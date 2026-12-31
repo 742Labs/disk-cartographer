@@ -1,0 +1,110 @@
+// Drives only a new WebView2 process on a disposable GitHub-hosted runner.
+// No debugging switch or test-only paths are part of the installed program.
+import assert from "node:assert/strict";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { chromium, expect } from "@playwright/test";
+
+assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
+assert.equal(process.platform, "win32");
+const docs = process.env.DC_DOCUMENTS;
+assert.ok(
+	docs &&
+		resolve(docs).toLowerCase() ===
+			join(process.env.USERPROFILE, "Documents").toLowerCase(),
+);
+mkdirSync(docs, { recursive: true });
+assert.equal(
+	readdirSync(docs).filter((s) => s.toLowerCase() !== "desktop.ini").length,
+	0,
+);
+const archive = join(docs, "Projects", "Archive");
+mkdirSync(archive, { recursive: true });
+writeFileSync(join(archive, "Studio.vhdx"), Buffer.alloc(8 * 1024 * 1024));
+writeFileSync(join(docs, "Workshop.mp4"), Buffer.alloc(3 * 1024 * 1024));
+
+let browser;
+for (let i = 0; i < 60 && !browser; i++) {
+	try {
+		browser = await chromium.connectOverCDP("http://127.0.0.1:19328", {
+			timeout: 2000,
+		});
+	} catch {
+		await wait(500);
+	}
+}
+assert.ok(browser, "Test WebView2 process did not start");
+try {
+	const ctx = browser.contexts()[0];
+	const page = ctx.pages()[0] ?? (await ctx.waitForEvent("page"));
+	await page.waitForURL("http://tauri.localhost/**");
+	page.setDefaultTimeout(12000);
+	await page.getByRole("button", { name: "Documents", exact: true }).click();
+	const map = page.locator("#map"),
+		chosen = page.locator("#inspect > h2");
+	await expect(chosen).toHaveText("Studio.vhdx");
+	await expect(map).toHaveAttribute("data-renderer", "webgl");
+	console.log(
+		"WebView2",
+		browser.version(),
+		await page.evaluate(() => {
+			const gl = document.querySelector("#map canvas").getContext("webgl2");
+			const debug = gl.getExtension("WEBGL_debug_renderer_info");
+			return gl.getParameter(
+				debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER,
+			);
+		}),
+	);
+	const box = await map.boundingBox();
+	assert.ok(box);
+	const x = box.x + box.width * 0.36,
+		y = box.y + box.height * 0.5;
+	await page.locator("#rank button").nth(1).click();
+	await expect(chosen).toHaveText("Workshop.mp4");
+	await page.mouse.click(x, y);
+	await expect(chosen).toHaveText("Studio.vhdx");
+	await page.mouse.down({ button: "middle" });
+	await page.mouse.move(x + 120, y - 65, { steps: 9 });
+	await page.mouse.up({ button: "middle" });
+	await expect
+		.poll(async () => Number(await map.getAttribute("data-angle")))
+		.toBeCloseTo(0.435, 1);
+	await expect
+		.poll(async () => Number(await map.getAttribute("data-pitch")))
+		.toBeGreaterThan(1);
+	await expect(chosen).toHaveText("Studio.vhdx");
+	await page.keyboard.press("f");
+	await expect(map).toHaveAttribute("data-flat", "true");
+	await page.mouse.click(x, y, { button: "middle" });
+	await expect(map).toHaveAttribute("data-flat", "true");
+	await page.keyboard.press("Enter");
+	await expect(page.locator(".crumbs button").last()).toContainText("Archive");
+	await page.getByRole("button", { name: "Back", exact: true }).click();
+	await expect(page.locator("#inspect .metric")).toContainText("of Documents");
+	await page
+		.locator("#map canvas")
+		.first()
+		.evaluate((el) => {
+			el.getContext("webgl2").getExtension("WEBGL_lose_context").loseContext();
+		});
+	await expect(map).toHaveAttribute("data-renderer", "cpu");
+	await page.locator("#rank button").nth(1).click();
+	await expect(chosen).toHaveText("Workshop.mp4");
+	writeFileSync(join(docs, "Interview.mp4"), Buffer.alloc(10 * 1024 * 1024));
+	await page.getByRole("button", { name: "Rescan" }).click();
+	await expect(chosen).toHaveText("Interview.mp4");
+	// Create enough ordinary paths for progress and immediate cancellation.
+	const batch = join(docs, "Frames");
+	mkdirSync(batch);
+	for (let i = 0; i < 12000; i++)
+		writeFileSync(join(batch, "Frame-" + i + ".txt"), "a");
+	await page.getByRole("button", { name: "Rescan" }).click();
+	await page.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(page.locator(".warning")).toContainText("Cancelled");
+	console.log(
+		"Installed Windows scan, selection, orbit, Flat, history, fallback, rescan and cancellation passed",
+	);
+} finally {
+	await browser.close();
+}

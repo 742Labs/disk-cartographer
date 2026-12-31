@@ -109,7 +109,9 @@ export function Inspector({
 				{group
 					? "Grouped entries"
 					: folder
-						? "Folder · " + count(n.count) + " files"
+						? "Folder · " +
+							count(n.count) +
+							(n.count === "1" ? " file" : " files")
 						: n.kind === "file"
 							? "Selected file"
 							: "Skipped item"}
@@ -147,7 +149,12 @@ export function Inspector({
 			</div>
 			<h2 dir="auto">{n.name}</h2>
 			<p title={n.path} dir="auto">
-				{n.path}
+				{n.path.split(/(?<=[\\/])/).map((part, i, all) => (
+					<span key={all.slice(0, i + 1).join("")}>
+						{part}
+						<wbr />
+					</span>
+				))}
 			</p>
 			{(n.reason || n.alias) && (
 				<small>

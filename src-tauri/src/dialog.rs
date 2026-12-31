@@ -23,6 +23,7 @@ pub fn pick(window: &tauri::WebviewWindow) -> Option<PathBuf> {
         ],
     );
     picker.set_local_only(true);
+    picker.set_default_response(ResponseType::Accept);
     let path = if picker.run() == ResponseType::Accept {
         picker.filename()
     } else {

@@ -22,7 +22,12 @@ if [[ ${1:-} != --inside ]]; then
 fi
 
 : "${sandbox:?}" "${artifacts:?}"
-fail() { echo "Linux smoke test failed during $1" >&2; exit 1; }
+fail() {
+  if [[ -n ${app:-} ]]; then
+    import -silent -window root "$artifacts/failure.png" || true
+    tail -n 12 "$sandbox/app.log" || true
+  fi
+  echo "Linux smoke test failed during $1" >&2; exit 1; }
 wait_window() {
   local pattern="$1" window
   for _ in {1..75}; do
@@ -104,14 +109,23 @@ picker=$(wait_window 'Choose a folder to map')
 xdotool windowactivate --sync "$picker"
 input ctrl+l
 xdotool type --delay 12 "$sample/"
-sleep .6
-input Return
+sleep 1
+eval "$(xdotool getwindowgeometry --shell "$picker")"
+xdotool mousemove --window "$picker" "$((WIDTH-70))" "$((HEIGHT-24))" click 1
+sleep 1
+if xdotool search --onlyvisible --name 'Choose a folder to map' >/dev/null; then
+ input Return
+fi
 sleep .8
 # GTK may navigate into the folder first. Accept the current directory.
 if xdotool search --onlyvisible --name 'Choose a folder to map' >/dev/null; then
   input Return
 fi
 sleep 1
+if xdotool search --onlyvisible --name 'Choose a folder to map' >/dev/null; then
+ xdotool mousemove --window "$picker" "$((WIDTH-70))" "$((HEIGHT-24))" click 1
+ sleep 1
+fi
 if xdotool search --onlyvisible --name 'Choose a folder to map' >/dev/null; then fail 'GTK folder picker'; fi
 xdotool windowactivate --sync "$app"
 check_map default 'studio|vhdx'
