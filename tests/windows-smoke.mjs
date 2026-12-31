@@ -1,24 +1,24 @@
 // Drives only a new WebView2 process on a disposable GitHub-hosted runner.
 // No debugging switch or test-only paths are part of the installed program.
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 
 assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
 assert.equal(process.platform, "win32");
-const docs = process.env.DC_DOCUMENTS;
+const parent = process.env.DC_DOCUMENTS;
 assert.ok(
-	docs &&
-		resolve(docs).toLowerCase() ===
+	parent &&
+		resolve(parent).toLowerCase() ===
 			join(process.env.USERPROFILE, "Documents").toLowerCase(),
 );
-mkdirSync(docs, { recursive: true });
-assert.equal(
-	readdirSync(docs).filter((s) => s.toLowerCase() !== "desktop.ini").length,
-	0,
-);
+// Hosted Windows images already contain tool directories. Only create
+// files inside an atomically allocated test directory and scope to it.
+mkdirSync(parent, { recursive: true });
+const owned = mkdtempSync(join(parent, "Cartographer-Test-"));
+const docs = join(owned, "Documents");
 const archive = join(docs, "Projects", "Archive");
 mkdirSync(archive, { recursive: true });
 writeFileSync(join(archive, "Studio.vhdx"), Buffer.alloc(8 * 1024 * 1024));
@@ -41,6 +41,13 @@ try {
 	await page.waitForURL("http://tauri.localhost/**");
 	page.setDefaultTimeout(12000);
 	await page.getByRole("button", { name: "Documents", exact: true }).click();
+	const search = page.getByLabel("Search names and paths");
+	await search.fill(basename(owned) + "/Documents");
+	const fixture = page
+		.locator("#rank button")
+		.filter({ has: page.getByText("Documents", { exact: true }) });
+	await fixture.dblclick();
+	await expect(page.locator(".crumbs button").last()).toHaveText("Documents");
 	const map = page.locator("#map"),
 		chosen = page.locator("#inspect > h2");
 	await expect(chosen).toHaveText("Studio.vhdx");
@@ -93,7 +100,10 @@ try {
 	await expect(chosen).toHaveText("Workshop.mp4");
 	writeFileSync(join(docs, "Interview.mp4"), Buffer.alloc(10 * 1024 * 1024));
 	await page.getByRole("button", { name: "Rescan" }).click();
-	await expect(chosen).toHaveText("Interview.mp4");
+	await expect(page.locator("#rank button").first()).toContainText(
+		"Interview.mp4",
+	);
+	await expect(chosen).toHaveText("Workshop.mp4");
 	// Create enough ordinary paths for progress and immediate cancellation.
 	const batch = join(docs, "Frames");
 	mkdirSync(batch);

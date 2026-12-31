@@ -81,6 +81,30 @@ jobs:
           path: packages/
           retention-days: 30
           if-no-files-found: error
+      - name: Build optional Linux AppImage
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          pnpm tauri bundle --bundles appimage
+          mkdir -p portable
+          cp src-tauri/target/release/bundle/appimage/*.AppImage portable/
+          cd portable
+          chmod +x ./*.AppImage
+          env -u APPIMAGE_EXTRACT_AND_RUN ./*.AppImage --appimage-extract > /dev/null
+          test -x squashfs-root/AppRun
+          sha256sum *.AppImage > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        if: runner.os == 'Linux' && hashFiles('portable/SHA256SUMS') != ''
+        with:
+          name: disk-cartographer-linux-portable-x64
+          path: |
+            portable/*.AppImage
+            portable/SHA256SUMS
+          retention-days: 30
       - name: Retain dependencies for clean follow-up runs
         if: steps.restore.outputs.cache-hit != 'true' && github.event_name == 'push'
         uses: actions/cache/save@v5
@@ -114,10 +138,10 @@ jobs:
             $app.CloseMainWindow()
             if (!$app.WaitForExit(10000)) { throw 'Could not close app' }
           }
-          if ($result -ne 0) { throw 'Installed WebView2 checks failed' }
           $remove = Start-Process -FilePath (Join-Path $root 'uninstall.exe') -ArgumentList '/S' -PassThru -Wait -WindowStyle Hidden
           Start-Sleep -Seconds 4
           if ($remove.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe)) { throw 'Uninstall failed' }
+          if ($result -ne 0) { throw 'Installed WebView2 checks failed' }
       - name: Disposable recycle integration
         if: always() && github.event_name == 'push'
         env:

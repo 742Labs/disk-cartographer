@@ -107,24 +107,24 @@ sleep 3
 input ctrl+o
 picker=$(wait_window 'Choose a folder to map')
 xdotool windowactivate --sync "$picker"
-input ctrl+l
-xdotool type --delay 12 "$sample/"
+# A fresh GTK session starts on Recent. The temporary home contains a
+# single visible folder. Select it directly, without relying on completion.
+input alt+Home
 sleep 1
 eval "$(xdotool getwindowgeometry --shell "$picker")"
+xdotool mousemove --window "$picker" 270 87 click 1
+sleep .5
+import -silent -window "$picker" "$artifacts/chooser.png"
 xdotool mousemove --window "$picker" "$((WIDTH-70))" "$((HEIGHT-24))" click 1
 sleep 1
 if xdotool search --onlyvisible --name 'Choose a folder to map' >/dev/null; then
- input Return
-fi
-sleep .8
-# GTK may navigate into the folder first. Accept the current directory.
-if xdotool search --onlyvisible --name 'Choose a folder to map' >/dev/null; then
-  input Return
-fi
-sleep 1
-if xdotool search --onlyvisible --name 'Choose a folder to map' >/dev/null; then
- xdotool mousemove --window "$picker" "$((WIDTH-70))" "$((HEIGHT-24))" click 1
- sleep 1
+  # The folder view can have a taller toolbar at a larger font size.
+  input alt+Home
+  sleep .5
+  xdotool mousemove --window "$picker" 270 100 click 1
+  sleep .5
+  xdotool mousemove --window "$picker" "$((WIDTH-70))" "$((HEIGHT-24))" click 1
+  sleep 1
 fi
 if xdotool search --onlyvisible --name 'Choose a folder to map' >/dev/null; then fail 'GTK folder picker'; fi
 xdotool windowactivate --sync "$app"
