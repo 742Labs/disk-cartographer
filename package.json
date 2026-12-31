@@ -1,0 +1,36 @@
+{
+  "name": "disk-cartographer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "lint": "biome lint src tests",
+    "test": "vitest run src",
+    "e2e": "playwright test",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "lucide-react": "latest",
+    "react": "^19",
+    "react-dom": "^19",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^6",
+    "@biomejs/biome": "^2.6.12",
+    "@playwright/test": "^1.59.0",
+    "typescript": "^7.1.2",
+    "vite": "^8",
+    "vitest": "^5",
+    "pngjs": "^7.0.0"
+  }
+}

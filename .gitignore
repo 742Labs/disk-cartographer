@@ -1,0 +1,14 @@
+node_modules/
+dist/
+target/
+src-tauri/gen/
+src-tauri/*/Cargo.lock
+.local/
+*.log
+.env*
+test-results/
+playwright-report/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

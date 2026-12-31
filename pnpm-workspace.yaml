@@ -1,0 +1,6 @@
+allowBuilds:
+  esbuild: true
+  '@biomejs/biome': true
+  '@tauri-apps/cli': true
+  unrs-resolver: false
+  sharp: false
