@@ -1,0 +1,120 @@
+name: Desktop
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            package: deb
+          - os: windows-2025
+            package: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev xvfb xauth xdotool dbus-x11 imagemagick openbox nautilus fonts-liberation libgl1-mesa-dri tesseract-ocr mesa-utils
+      - name: Install toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          rustc -V
+          npm install -g pnpm@11.25.0
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium --only-shell
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: cargo-${{ matrix.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - name: Format, lint and test the engine and native adapters
+        run: |
+          for crate in src-tauri/core src-tauri/native src-tauri; do
+            cargo fmt --manifest-path "$crate/Cargo.toml" --check
+            cargo clippy --release --manifest-path "$crate/Cargo.toml" --all-targets -- -D warnings
+            cargo test --release --manifest-path "$crate/Cargo.toml"
+          done
+      - name: Frontend checks and fixture interactions
+        run: |
+          pnpm lint
+          pnpm test
+          pnpm build
+          pnpm e2e
+      - name: Package and hash
+        run: |
+          pnpm tauri build --bundles ${{ matrix.package }}
+          mkdir -p packages
+          cp src-tauri/target/release/bundle/${{ matrix.package }}/*.{deb,exe} packages/ 2>/dev/null || test -n "$(ls -A packages)"
+          cd packages
+          sha256sum * > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: disk-cartographer-${{ matrix.os }}-x64
+          path: packages/
+          retention-days: 30
+          if-no-files-found: error
+      - name: Install and exercise the Linux package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./packages/*.deb
+          trap 'sudo dpkg -r disk-cartographer' EXIT
+          bash tests/linux-smoke.sh test-results/linux
+      - name: Windows installer lifecycle
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem packages/*.exe).FullName
+          $install = Start-Process -FilePath $setup -ArgumentList '/S' -PassThru -Wait -WindowStyle Hidden
+          if ($install.ExitCode -ne 0) { throw 'Install failed' }
+          $root = Join-Path $env:LOCALAPPDATA 'Disk Cartographer'
+          $exe = Join-Path $root 'disk-cartographer.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw 'Install not found' }
+          $app = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 8
+          if ($app.HasExited) { throw 'Launch failed' }
+          $app.CloseMainWindow()
+          if (!$app.WaitForExit(10000)) { throw 'Could not close app' }
+          $remove = Start-Process -FilePath (Join-Path $root 'uninstall.exe') -ArgumentList '/S' -PassThru -Wait -WindowStyle Hidden
+          Start-Sleep -Seconds 4
+          if ($remove.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe)) { throw 'Uninstall failed' }
+      - name: Disposable recycle integration
+        if: always() && github.event_name == 'push'
+        env:
+          DISK_CARTOGRAPHER_ISOLATED_TRASH: '1'
+        run: cargo test --release --manifest-path src-tauri/native/Cargo.toml --lib tests::isolated_recycle -- --ignored --exact --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-evidence-${{ matrix.os }}
+          path: |
+            docs/images
+            test-results/linux
+          retention-days: 14
+          if-no-files-found: ignore

@@ -27,6 +27,7 @@ export const home: Query = {
 	...blank,
 };
 export interface Item {
+	links: string;
 	id: number;
 	parent: number | null;
 	name: string;
